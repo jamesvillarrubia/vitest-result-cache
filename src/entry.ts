@@ -27,6 +27,10 @@ export function currentMarker(root: string, id: string): string {
   const colon = id.indexOf(':')
   const kind = colon === -1 ? '' : id.slice(0, colon)
   const rest = colon === -1 ? id : id.slice(colon + 1)
+  if (kind === 'env') {
+    const value = process.env[rest]
+    return value === undefined ? 'missing' : hash(value)
+  }
   const abs = rest.startsWith('/') ? rest : join(root, rest)
   if (kind === 'file') return fileMarker(abs)
   if (kind === 'dir') return dirMarker(abs)
@@ -62,6 +66,8 @@ export function hasOwnFile(entry: CacheEntry): boolean {
 export function matches(entry: CacheEntry, root: string, cacheDir?: string): boolean {
   if (!hasOwnFile(entry)) return false
   return Object.entries(entry.inputs).every(([id, marker]) => {
+    // An environment input names a variable, not a path; the file guard does not apply to it.
+    if (id.startsWith('env:')) return currentMarker(root, id) === marker
     const rel = id.slice(id.indexOf(':') + 1)
     const abs = join(root, rel)
     if (repositoryPath(root, abs, cacheDir) === null) return false

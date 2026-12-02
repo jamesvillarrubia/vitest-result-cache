@@ -1,15 +1,16 @@
 import { renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterAll, beforeAll } from 'vitest'
+import { afterAll } from 'vitest'
 import { hash } from './entry.js'
 import { finishRecording, startRecording, stopRecording } from './recorder.js'
 
 /**
  * The setup file every project gets from `withResultCache`.
  *
- * It records the files one test file read and writes a worker record the reporter reads
- * after the run. With no run directory in the environment (the cache is off) it does
- * nothing at all.
+ * Vitest loads a setup file before it imports the test file, so recording starts here, at
+ * module scope, and sees what the test file's imports read at the top level. The record is
+ * written after the file finishes. With no run directory in the environment (the cache is
+ * off) this does nothing at all.
  */
 const RUN_DIR = 'VITEST_RESULT_CACHE_RUN_DIR'
 
@@ -28,13 +29,11 @@ if (typeof runDir === 'string' && runDir !== '' && typeof test === 'string' && t
       // Nothing left to restore at exit.
     }
   })
-  beforeAll(() => {
-    try {
-      startRecording(test)
-    } catch {
-      // A file with no recording simply runs every time.
-    }
-  })
+  try {
+    startRecording(test)
+  } catch {
+    // A file with no recording simply runs every time.
+  }
   afterAll(() => {
     try {
       const record = finishRecording()

@@ -4,6 +4,7 @@ import { syncBuiltinESMExports } from 'node:module'
 import { basename, isAbsolute, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { hash } from './entry.js'
 import type { WorkerRecord } from './types.js'
 
 /**
@@ -30,6 +31,37 @@ interface Active {
  */
 const union = { files: new Set<string>(), dirs: new Set<string>(), exists: new Set<string>() }
 
+/** Environment variables whose value a test read, by name, with the value it saw, or null when unset. */
+const envUnion = new Map<string, string | null>()
+
+/**
+ * Variables that describe the shell or the process that happened to start the run, not the
+ * code under test. Recording them would invalidate every record whenever a shell changes.
+ */
+const IGNORED_ENV = new Set([
+  '_',
+  'SHLVL',
+  'OLDPWD',
+  'PWD',
+  'TERM',
+  'TERM_PROGRAM',
+  'TERM_PROGRAM_VERSION',
+  'TERM_SESSION_ID',
+  'COLORTERM',
+  'FORCE_COLOR',
+  'NO_COLOR',
+  'CLICOLOR',
+  'CLICOLOR_FORCE',
+  'npm_lifecycle_event',
+  'npm_lifecycle_script',
+  'VITEST_WORKER_ID',
+  'VITEST_POOL_ID',
+  'VITEST_MAX_THREADS',
+  'VITEST_MAX_FORKS',
+])
+
+let envInstalled = false
+
 let active: Active | null = null
 let restore: (() => void) | null = null
 
@@ -41,6 +73,50 @@ const toPath = (arg: unknown): string | null => {
 }
 
 type Fn = (...args: unknown[]) => unknown
+
+/**
+ * Records the name of every environment variable read while a file is being recorded, and
+ * the value it took at that moment.
+ *
+ * The proxy forwards every operation to the real object. A read of an ignored variable, a
+ * read outside a recording, and a property that is not a string all pass through without
+ * being noted.
+ */
+function installEnvironmentProxy(): void {
+  if (envInstalled) return
+  envInstalled = true
+  const raw = process.env
+  const note = (property: string | symbol, value: unknown): void => {
+    if (active === null || typeof property !== 'string') return
+    if (IGNORED_ENV.has(property) || property.startsWith('VITEST_RESULT_CACHE')) return
+    try {
+      envUnion.set(property, value === undefined ? null : String(value))
+    } catch {
+      // A value that cannot be stringified is not an input worth recording.
+    }
+  }
+  const proxy = new Proxy(raw, {
+    get(target, property, receiver) {
+      if (typeof property === 'string' && active !== null) note(property, Reflect.get(target, property, target))
+      return Reflect.get(target, property, receiver)
+    },
+    has(target, property) {
+      note(property, target[property as string])
+      return Reflect.has(target, property)
+    },
+    set(target, property, value) {
+      return Reflect.set(target, property, value)
+    },
+    deleteProperty(target, property) {
+      return Reflect.deleteProperty(target, property)
+    },
+  })
+  try {
+    Object.defineProperty(process, 'env', { value: proxy, configurable: true, writable: true, enumerable: true })
+  } catch {
+    // A locked process.env leaves the cache without environment inputs, which the config's env list covers.
+  }
+}
 
 const inside = (root: string, path: string): boolean => {
   const rel = relative(root, resolve(path))
@@ -67,6 +143,7 @@ function readsOnlyOutside(root: string, args: unknown[]): boolean {
 /** Starts attributing reads and spawns to `test` (absolute path) in the repository at `root`. */
 export function startRecording(test: string, root: string = process.cwd()): void {
   active = { test, root, files: new Set(), dirs: new Set(), exists: new Set(), uncacheable: false }
+  installEnvironmentProxy()
   if (restore !== null) return
   const undo: Array<() => void> = []
   const wrap = (target: Record<string, unknown>, name: string, record: (args: unknown[]) => void): void => {
@@ -144,7 +221,7 @@ export function startRecording(test: string, root: string = process.cwd()): void
   }
 }
 
-/** Ends the current recording and returns every path this worker has seen. */
+/** Ends the current recording and returns every path and variable this worker has seen. */
 export function finishRecording(): WorkerRecord | null {
   if (active === null) return null
   const { test, files, dirs, exists, uncacheable } = active
@@ -152,7 +229,11 @@ export function finishRecording(): WorkerRecord | null {
   for (const path of files) union.files.add(path)
   for (const path of dirs) union.dirs.add(path)
   for (const path of exists) union.exists.add(path)
-  return { test, files: [...union.files], dirs: [...union.dirs], exists: [...union.exists], uncacheable }
+  const env: Record<string, string> = {}
+  for (const [name, value] of envUnion) {
+    env[name] = value === null ? 'missing' : hash(value)
+  }
+  return { test, files: [...union.files], dirs: [...union.dirs], exists: [...union.exists], env, uncacheable }
 }
 
 /** Stops attributing and removes the patches. */
@@ -161,5 +242,6 @@ export function stopRecording(): void {
   union.files.clear()
   union.dirs.clear()
   union.exists.clear()
+  envUnion.clear()
   restore?.()
 }
