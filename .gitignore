@@ -1,0 +1,8 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+*.log
+.DS_Store
+.vitest-result-cache/
+tests/fixtures/**/.vitest-result-cache/

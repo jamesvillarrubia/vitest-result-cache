@@ -1,0 +1,65 @@
+{
+  "name": "vitest-result-cache",
+  "version": "0.1.0",
+  "description": "Skip the Vitest test files whose inputs did not change: a per-file result cache keyed by what each test actually read.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "author": "James Villarrubia",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jamesvillarrubia/vitest-result-cache.git"
+  },
+  "homepage": "https://github.com/jamesvillarrubia/vitest-result-cache#readme",
+  "bugs": {
+    "url": "https://github.com/jamesvillarrubia/vitest-result-cache/issues"
+  },
+  "keywords": [
+    "vitest",
+    "test-cache",
+    "result-cache",
+    "testing",
+    "ci",
+    "monorepo"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./setup": {
+      "types": "./dist/setup.d.ts",
+      "import": "./dist/setup.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "pnpm build && vitest run",
+    "test:unit": "vitest run tests/unit",
+    "prepublishOnly": "pnpm build && pnpm test"
+  },
+  "peerDependencies": {
+    "vitest": ">=5.0.0 <6"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsup": "^8.3.0",
+    "typescript": "^5.7.0",
+    "vitest": "^5.0.0"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  }
+}
