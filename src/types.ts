@@ -7,7 +7,7 @@
  */
 
 /** Bumped whenever the key or the entry shape changes. An entry from another format is a miss. */
-export const FORMAT = 'vitest-result-cache/1'
+export const FORMAT = 'vitest-result-cache/2'
 
 /** Recorded input id (`file:<rel>`, `dir:<rel>`, `exists:<rel>`) to its content marker. */
 export type Inputs = Record<string, string>
@@ -28,6 +28,8 @@ export interface WorkerRecord {
   files: string[]
   dirs: string[]
   exists: string[]
+  /** Environment variable names the file read, to a hash of the value it saw. */
+  env?: Record<string, string>
   /** The file spawned a process, opened a socket, or globbed a tree: its inputs cannot be listed. */
   uncacheable: boolean
 }

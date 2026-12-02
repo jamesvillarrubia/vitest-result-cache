@@ -1,20 +1,70 @@
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, rmSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { existsSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
 import type { Reporter, TestModule, Vitest } from 'vitest/node'
-import { editedSince, snapshotInputs, validate } from './entry.js'
+import { currentMarker, editedSince, snapshotInputs, validate } from './entry.js'
 import { keyForModule } from './keys.js'
 import { options } from './options.js'
 import { cacheDirectory, inside, repositoryPath } from './paths.js'
 import { readQuarantine, writeQuarantine } from './quarantine.js'
 import { closeStore, runStartedAt, sampled, storeFor } from './runtime.js'
-import { FORMAT, type CacheEntry, type WorkerRecord } from './types.js'
+import { FORMAT, type CacheEntry, type Inputs, type WorkerRecord } from './types.js'
 
 const RUN_DIR = 'VITEST_RESULT_CACHE_RUN_DIR'
 const RUN_OWNER = 'VITEST_RESULT_CACHE_OWNER'
 
 /** Same name the setup file uses for its worker record. */
 const recordName = (test: string): string => `${createHash('sha256').update(test).digest('hex').slice(0, 24)}.json`
+
+/**
+ * `import.meta.glob` is resolved when Vite transforms the module, so the files it matches
+ * are never read by the test at run time and the recorder cannot see them. A file whose
+ * closure mentions one runs every time until pattern-aware recording lands.
+ */
+const COMPILE_TIME_GLOB = /\bimport\.meta\.glob\b/
+const SCANNABLE = /\.(?:[cm]?[jt]sx?)$/
+const SCAN_LIMIT_BYTES = 1024 * 1024
+
+function readsCompileTimeGlob(files: string[]): boolean {
+  for (const file of files) {
+    if (!SCANNABLE.test(file)) continue
+    try {
+      if (statSync(file).size > SCAN_LIMIT_BYTES) return true
+      if (COMPILE_TIME_GLOB.test(readFileSync(file, 'utf8'))) return true
+    } catch {
+      return true
+    }
+  }
+  return false
+}
+
+/** Adds a candidate path as a content input when it exists, and as an absence input when it does not. */
+function addCandidate(root: string, cacheDir: string, abs: string, inputs: Inputs): void {
+  const rel = repositoryPath(root, abs, cacheDir)
+  if (rel === null) return
+  if (existsSync(abs)) {
+    inputs[`file:${rel}`] = currentMarker(root, `file:${rel}`)
+  } else {
+    inputs[`exists:${rel}`] = '0'
+  }
+}
+
+/**
+ * Inputs no file read can reveal:
+ *
+ * - the snapshot file Vitest compares against, which the main process reads;
+ * - each `__mocks__` directory a `vi.mock` call could resolve into, recorded by listing so
+ *   creating a mock file there invalidates the record.
+ */
+function structuralInputs(root: string, cacheDir: string, testAbs: string, closure: string[], inputs: Inputs): void {
+  addCandidate(root, cacheDir, join(dirname(testAbs), '__snapshots__', `${basename(testAbs)}.snap`), inputs)
+  const directories = new Set([root, ...closure.map((file) => dirname(file))])
+  for (const directory of directories) {
+    const rel = repositoryPath(root, join(directory, '__mocks__'), cacheDir)
+    if (rel === null) continue
+    inputs[`dir:${rel}`] = currentMarker(root, `dir:${rel}`)
+  }
+}
 
 interface GraphNode {
   file?: string | null
@@ -109,9 +159,18 @@ export default class ResultCacheReporter implements Reporter {
     }
     const setup = (module.project.config.setupFiles ?? []).map((entry) => resolve(root, entry))
     const reached = closureOf(module.project, [module.moduleId, ...setup]).filter((path) => repositoryPath(root, path, cacheDir) !== null)
+    if (readsCompileTimeGlob([module.moduleId, ...reached])) {
+      if (options().verbose) console.warn(`vitest-result-cache: ${record.test} uses import.meta.glob; not cached`)
+      return
+    }
     const inputs = snapshotInputs(root, record, [module.moduleId, ...reached], cacheDir)
+    structuralInputs(root, cacheDir, module.moduleId, reached, inputs)
+    for (const [name, marker] of Object.entries(record.env ?? {})) inputs[`env:${name}`] = marker
+    // A snapshot file is written by the run itself on its first pass, so its mtime says nothing
+    // about whether the test was changed underneath the run.
+    const mtimeInputs = Object.fromEntries(Object.entries(inputs).filter(([id]) => !id.includes('/__snapshots__/')))
     // A file that changed while the run was reading it may not have been seen in its final form.
-    if (editedSince(root, inputs, runStartedAt())) return
+    if (editedSince(root, mtimeInputs, runStartedAt())) return
     const test = repositoryPath(root, module.moduleId, cacheDir)
     if (test === null) return
     const entry: CacheEntry = {

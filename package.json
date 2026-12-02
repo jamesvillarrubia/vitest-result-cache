@@ -1,6 +1,6 @@
 {
   "name": "vitest-result-cache",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Skip the Vitest test files whose inputs did not change: a per-file result cache keyed by what each test actually read.",
   "type": "module",
   "license": "Apache-2.0",

@@ -2,7 +2,7 @@
 
 A Vitest test file that passed before is skipped when every file it read still hashes the same. Edit one module and only the test files that read it run again.
 
-The cache is per file, not per task. It records what each test file actually touched: the modules it imported, the fixtures it opened through `node:fs`, the directories it listed, and the paths whose existence it checked. Change one of those and the record stops matching.
+The cache is per file, not per task. It records what each test file actually touched: the modules it imported, the fixtures it opened through `node:fs`, the directories it listed, the paths whose existence it checked, and the environment variables it read. Change one of those and the record stops matching.
 
 ```text
 $ pnpm vitest run
@@ -97,8 +97,9 @@ withResultCache(config, {
 A pass is stored only when the record can vouch for it. A file is run but not stored when it:
 
 - spawns a child process, opens a socket, or globs a directory the recorder cannot list. One exception: a `git` child started without a shell, in a directory outside the repository, naming no path inside it, reads only its own temporary directory.
+- contains `import.meta.glob`. Vite resolves the pattern at transform time, so the matched files are never read by the test and the recorder cannot see them.
 - fails, or is skipped.
-- changed one of its inputs during the run, or an input's mtime is newer than the run start.
+- changed one of its inputs during the run, or an input's mtime is newer than the run start. A snapshot file is exempt: the first run writes it.
 - ran in a run with an unhandled error.
 - ran under `-t`, `--update`, `--shard`, `--coverage`, `--no-cache`, or `VITEST_RESULT_CACHE=0`.
 
@@ -109,6 +110,7 @@ Run with `verbose` to see the reason for each refusal.
 - The package writes only under the cache directory.
 - It removes only two shapes inside that directory: `results/<32 hex characters>/` and `runs/<pid>-<timestamp>/`. Every key is checked against that pattern before it reaches the filesystem, and every run directory is checked against a name the package itself makes.
 - No network access, no telemetry, no config file reads, no credentials, no `postinstall`, no `PATH` changes.
+- Environment values are hashed. A cache entry records the hash of a variable's value, never the value itself.
 - Every internal failure is caught: a broken record, a failed write, or an unwritable store leaves the run as plain Vitest.
 - A file that fails a sampled re-run loses its record and is quarantined until it passes again.
 - `withResultCache` sets `passWithNoTests`, because a run whose every file was replayed runs no tests at all.
@@ -144,7 +146,7 @@ const selection = selectTests(parseNameStatusZ(diff))
 ## Limits
 
 - Vitest 5 only, for now.
-- Environment variables that change test behaviour must be listed in `env`. The recorder cannot see which ones a test read.
+- Environment variables are tracked by name when a test reads them, and the value is hashed. A variable read while the config loads, before any test file is active, still belongs in `env`.
 - Reads outside the repository are not tracked, and neither are reads under `node_modules` beyond the lockfile and the install marker.
 - A flaky test that passes 98 runs out of 100 keeps its record between re-checks. Raise `revalidateRate` if that matters more than the speed.
 - A store shared by several worktrees (`shared: true`) keeps content-keyed records, so a file edited in one worktree never matches a record from another.

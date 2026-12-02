@@ -36,6 +36,18 @@ describe('markers', () => {
     writeFileSync(join(dir.root, 'src', 'b.ts'), '')
     expect(currentMarker(dir.root, 'dir:src')).not.toBe(before)
   })
+
+  it('hashes an environment variable read, and reads an unset one as missing', () => {
+    const name = 'VITEST_RESULT_CACHE_TEST_MARKER'
+    delete process.env[name]
+    expect(currentMarker(dir.root, `env:${name}`)).toBe('missing')
+    process.env[name] = 'first'
+    const first = currentMarker(dir.root, `env:${name}`)
+    expect(first).not.toBe('missing')
+    process.env[name] = 'second'
+    expect(currentMarker(dir.root, `env:${name}`)).not.toBe(first)
+    delete process.env[name]
+  })
 })
 
 describe('snapshotInputs', () => {
