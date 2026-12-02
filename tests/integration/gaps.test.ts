@@ -62,12 +62,18 @@ describe('environment reads', () => {
 
 describe('snapshots', () => {
   it('re-runs a file when its snapshot file changed', () => {
+    const header = '// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html\n\n'
+    const snapshot = (body: string): string => `${header}exports[\`matches 1\`] = \`\n${body}\n\`;\n`
     const dir = repo({
       'tests/snap.test.ts': ["import { expect, it } from 'vitest'", "it('matches', () => { expect({ x: 1 }).toMatchSnapshot() })", ''].join('\n'),
+      // Written up front: CI refuses to create a snapshot during the run, so the first pass has to compare, not write.
+      'tests/__snapshots__/snap.test.ts.snap': snapshot('{\n  "x": 1,\n}'),
     })
-    expect(cacheLine(runVitest(dir))).toContain('0 of 1')
+    const first = runVitest(dir)
+    expect(cacheLine(first)).toContain('0 of 1')
+    expect(first.status).toBe(0)
     expect(cacheLine(runVitest(dir))).toContain('1 of 1')
-    writeFileSync(join(dir, 'tests', '__snapshots__', 'snap.test.ts.snap'), 'exports[`matches 1`] = `"wrong"`;\n')
+    writeFileSync(join(dir, 'tests', '__snapshots__', 'snap.test.ts.snap'), snapshot('"wrong"'))
     const changed = runVitest(dir)
     expect(cacheLine(changed)).toContain('0 of 1')
     expect(changed.status).not.toBe(0)
